@@ -906,7 +906,7 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
   const valid = raw.filter(p=> p.v!=null && !isNaN(p.v));
   if(!valid.length){ container.innerHTML = `<div class="dash-empty">Not enough data yet.</div>`; return; }
 
-  const w = 640, h = 160, padL = 40, padR = 10, padT = 14, padB = 22;
+  const w = 640, h = 160, padL = 40, padR = 22, padT = 14, padB = 22;
   const plotW = w - padL - padR, plotH = h - padT - padB;
   const xPos = i => n===1 ? padL : padL + (i/(n-1)) * plotW;
 
@@ -920,7 +920,7 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
     maxVal = Math.max(...vs);
     if(minVal === maxVal){ minVal -= 1; maxVal += 1; }
     const pad = (maxVal - minVal) * 0.15;
-    minVal -= pad; maxVal += pad;
+    minVal = Math.max(0, minVal - pad); maxVal += pad;
   }
   const yPos = v => padT + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
 
@@ -945,7 +945,7 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
     if(mi >= 0){
       const mx = xPos(mi);
       markerLine = `<line x1="${mx}" y1="${padT}" x2="${mx}" y2="${padT+plotH}" stroke="#DC3545" stroke-width="1.5" stroke-dasharray="4,3"/>
-        <text x="${mx}" y="${padT-4}" text-anchor="middle" font-size="8" fill="#DC3545" font-family="IBM Plex Mono">Coaching</text>`;
+        <text x="${mx}" y="${padT-4}" text-anchor="end" font-size="8" fill="#DC3545" font-family="IBM Plex Mono">Coaching started</text>`;
     }
   }
 
@@ -963,14 +963,15 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
 function renderCoachingCharts(){
   const last16 = getLast16Weeks();
   const today = todayISO();
-  const coachWeek = weekly.find(wk => today >= wk.start && today <= isoAddDays(wk.start, wk.days.length-1));
+  const COACHING_START = '2026-11-16'; // Monday the coaching began
+  const coachWeek = weekly.find(wk => COACHING_START >= wk.start && COACHING_START <= isoAddDays(wk.start, wk.days.length-1));
   const markerWeekId = coachWeek ? coachWeek.id : null;
 
   renderMetricChart('trendPaceChart', last16, (wk)=>{
     const t = hmToSec(wk.totalTime);
     const total = weekTotal(wk);
     return (t!=null && total>0) ? t/total : null;
-  }, (v)=> secToPace(v), '#2F7DE1', {markerWeekId});
+  }, (v)=> secToPace(Math.round(v)), '#2F7DE1', {markerWeekId});
 
   renderMetricChart('trendTimeChart', last16, (wk)=>{
     const t = hmToSec(wk.totalTime);
