@@ -915,10 +915,46 @@ function renderDashboard(){
   const ma = agg[monthKey] || {miles:0, runs:0, off:0};
   const mDays = ma.runs + ma.off;
   const mRunRate = mDays ? (ma.runs/mDays*100) : 0;
+  // average pace for the month: weekly times are split between months in proportion to the miles in each
+  let pMiles = 0, pSecs = 0;
+  weekly.forEach(w=>{
+    const secs = hmToSec(w.totalTime);
+    const wt = weekTotal(w);
+    if(secs==null || !(wt>0)) return;
+    let inMonth = 0;
+    w.days.forEach((d,i)=>{
+      const iso = isoAddDays(w.start, i);
+      if(iso.slice(0,7)===monthKey && iso<=today) inMonth += Number(d.miles)||0;
+    });
+    if(inMonth>0){ pMiles += inMonth; pSecs += secs*inMonth/wt; }
+  });
+  const mAvgPace = pMiles>0 ? secToPace(pSecs/pMiles) : '—';
+
+  // miles so far this month vs the same stretch of last month (day 1 to today's date)
+  const [ty, tm, td] = today.split('-').map(Number);
+  const lastY = tm===1 ? ty-1 : ty, lastM = tm===1 ? 12 : tm-1;
+  const lastLen = new Date(Date.UTC(lastY, lastM, 0)).getUTCDate();
+  const lastDay = Math.min(td, lastLen);
+  const lastStart = `${lastY}-${String(lastM).padStart(2,'0')}-01`;
+  const lastEnd = `${lastY}-${String(lastM).padStart(2,'0')}-${String(lastDay).padStart(2,'0')}`;
+  let lastMiles = 0, lastHasData = false;
+  weekly.forEach(w=>w.days.forEach((d,i)=>{
+    const iso = isoAddDays(w.start, i);
+    if(iso>=lastStart && iso<=lastEnd){ lastHasData = true; lastMiles += Number(d.miles)||0; }
+  }));
+  const monthName = new Date(Date.UTC(lastY, lastM-1, 1)).toLocaleDateString('en-GB',{month:'short',timeZone:'UTC'});
+  const diff = ma.miles - lastMiles;
+  const vsNum = lastHasData ? `${diff>=0?'+':'−'}${fmtNum(Math.abs(diff))}` : '—';
+  const vsSub = lastHasData ? `${fmtNum(lastMiles)} by ${lastDay} ${monthName}` : 'no data last month';
+
   document.getElementById('dashMonthStats').innerHTML = `
-    <div class="hero-stats" style="grid-template-columns:repeat(2,1fr);">
+    <div class="hero-stats" style="grid-template-columns:repeat(2,1fr);margin-bottom:8px;">
       <div class="stat"><div class="num">${fmtNum(ma.miles)}</div><div class="lbl">Miles</div></div>
       <div class="stat"><div class="num">${fmtNum(mRunRate,0)}%</div><div class="lbl">Run Rate</div><div class="sub2">${ma.runs}/${ma.off}</div></div>
+    </div>
+    <div class="hero-stats" style="grid-template-columns:repeat(2,1fr);">
+      <div class="stat"><div class="num">${mAvgPace}</div><div class="lbl">Avg Pace</div></div>
+      <div class="stat"><div class="num">${vsNum}</div><div class="lbl">vs last month</div><div class="sub2">${vsSub}</div></div>
     </div>
   `;
 
