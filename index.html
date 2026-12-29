@@ -278,6 +278,21 @@
 
   <div class="panel" id="panel-weekly">
     <div class="section-title"><h2>Weekly Log</h2><button class="add-btn" id="addWeek">+ Add Week</button></div>
+    <div class="chart-wrap" style="margin-top:0;margin-bottom:12px;">
+      <div style="display:flex;gap:10px;align-items:center;">
+        <button class="add-btn" id="garminSyncBtn">Sync Garmin</button>
+        <span class="mo-note" id="garminSyncStatus" style="margin:0;flex:1;">Not synced yet</span>
+      </div>
+      <div class="mo-note" style="margin:8px 0 0;">From 1 Jan 2027, Garmin runs fill in each day's miles plus the week's time and elevation. Anything before that is never changed. <span class="ghost-btn" id="garminSetupToggle" style="display:inline-block;">Set up</span></div>
+      <div id="garminSetup" style="display:none;margin-top:10px;">
+        <div class="mo-note" style="margin:0 0 8px;">Optional: lets the button ask GitHub to fetch fresh Garmin data first (otherwise it uses the latest scheduled sync, every 3 hours). On GitHub, create a fine-grained token for <b>only the DailyDisciplines repo</b> with <b>Actions: Read and write</b>, then paste it here. It stays on this device only.</div>
+        <input type="password" id="garminTokenInput" placeholder="github_pat_..." style="width:100%;margin-bottom:8px;">
+        <div style="display:flex;gap:10px;">
+          <button class="add-btn" id="garminTokenSave" style="flex:1;">Save token</button>
+          <span class="ghost-btn" id="garminTokenRemove" style="flex:1;text-align:center;">Remove token</span>
+        </div>
+      </div>
+    </div>
     <div id="weeklyList"></div>
     <div class="retired-toggle" id="archivedWeeksToggle"></div>
     <div id="archivedWeeksList"></div>
@@ -2189,6 +2204,138 @@ document.getElementById('addShoe').addEventListener('click', ()=>{
 document.getElementById('addRace').addEventListener('click', ()=>{
   races.push({id:newId(), type:'', race:'', date:'', time:'', dist:0, pos:'', note:''});
   renderRaces(); saveAll();
+});
+
+// ---------- Garmin sync (reads the runs saved by the Daily Disciplines Garmin job) ----------
+// Only days on/after GARMIN_START are ever touched; everything earlier stays exactly as entered.
+const GARMIN_START = '2027-01-01';
+const GARMIN_DOC_URL = 'https://firestore.googleapis.com/v1/projects/daily-disciplines-b7819/databases/(default)/documents/daily-disciplines/garmin-data';
+const GH_REPO = 'ciaranpdevine-art/DailyDisciplines';
+const GH_WORKFLOW = 'garmin-sync.yml';
+const GH_TOKEN_KEY = 'running_log_gh_token';
+let garminBusy = false;
+
+function ghToken(){ try{ return localStorage.getItem(GH_TOKEN_KEY) || ''; }catch(e){ return ''; } }
+function setGarminMsg(t){ const el = document.getElementById('garminSyncStatus'); if(el) el.textContent = t; }
+function fsNum(v){
+  if(!v) return null;
+  if(v.integerValue !== undefined) return Number(v.integerValue);
+  if(v.doubleValue !== undefined) return Number(v.doubleValue);
+  return null;
+}
+async function fetchGarminDoc(){
+  const res = await fetch(GARMIN_DOC_URL, {cache:'no-store'});
+  if(res.status === 401 || res.status === 403) throw new Error('permission');
+  if(res.status === 404) return {updatedAt:0, runs:[]};
+  if(!res.ok) throw new Error('http '+res.status);
+  const j = await res.json();
+  const f = j.fields || {};
+  const rf = (f.runs && f.runs.mapValue && f.runs.mapValue.fields) || {};
+  const runs = [];
+  Object.keys(rf).forEach(id=>{
+    const r = (rf[id].mapValue || {}).fields || {};
+    const date = r.date && r.date.stringValue;
+    const dist = fsNum(r.distance), dur = fsNum(r.duration);
+    if(!date || dist==null || dur==null || !(dist>0)) return;
+    runs.push({id, date, dist, dur, elev: fsNum(r.elevation) || 0});
+  });
+  return {updatedAt: fsNum(f.updatedAt) || 0, runs};
+}
+function fmtHM(sec){
+  const mins = Math.round(sec/60);
+  return Math.floor(mins/60) + ':' + String(mins%60).padStart(2,'0');
+}
+// Writes Garmin's numbers into the weekly log, for days on/after GARMIN_START that actually have a run.
+function applyGarminRuns(runs, today){
+  const eligible = runs.filter(r => r.date >= GARMIN_START && r.date <= today);
+  const byDate = {};
+  eligible.forEach(r=>{ (byDate[r.date] = byDate[r.date] || []).push(r); });
+  let daysChanged = 0, weeksChanged = 0;
+  const touched = new Set();
+  Object.keys(byDate).sort().forEach(date=>{
+    const ref = ensureDayRef(date);
+    const miles = Math.round(byDate[date].reduce((a,r)=>a+r.dist,0)/1609.344*100)/100;
+    if(Number(ref.day.miles) !== miles){ ref.day.miles = miles; daysChanged++; }
+    touched.add(ref.week.id);
+  });
+  touched.forEach(id=>{
+    const w = weekly.find(x=>x.id===id);
+    if(!w || w.start < GARMIN_START) return; // a week that straddles the start date keeps its own time/elevation
+    const end = isoAddDays(w.start, 6);
+    const wr = eligible.filter(r => r.date >= w.start && r.date <= end);
+    const time = fmtHM(wr.reduce((a,r)=>a+r.dur,0));
+    const elev = Math.round(wr.reduce((a,r)=>a+r.elev,0) * 3.28084);
+    if(w.totalTime !== time || Number(w.elev) !== elev){ w.totalTime = time; w.elev = elev; weeksChanged++; }
+  });
+  return {runsUsed: eligible.length, daysChanged, weeksChanged};
+}
+async function syncGarmin(){
+  if(garminBusy) return;
+  if(!loadOk){ showLoadError(); setGarminMsg("Your data hasn't loaded from the cloud, so nothing was changed. Refresh and try again."); return; }
+  garminBusy = true;
+  const btn = document.getElementById('garminSyncBtn');
+  btn.disabled = true;
+  try{
+    const requestedAt = Date.now();
+    let dispatched = false;
+    const token = ghToken();
+    if(token){
+      setGarminMsg('Asking Garmin for new data…');
+      try{
+        const r = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/dispatches`, {
+          method:'POST',
+          headers:{Authorization:'Bearer '+token, Accept:'application/vnd.github+json', 'Content-Type':'application/json'},
+          body: JSON.stringify({ref:'main'})
+        });
+        if(r.status === 204) dispatched = true;
+        else if(r.status === 401 || r.status === 403 || r.status === 404) setGarminMsg('GitHub rejected the token, so using the latest scheduled sync instead…');
+      }catch(e){ /* fall back to reading what's there */ }
+    }
+    let doc = null;
+    if(dispatched){
+      for(let i=0; i<20; i++){
+        setGarminMsg('Waiting for Garmin data…');
+        await new Promise(r=>setTimeout(r, 5000));
+        try{ doc = await fetchGarminDoc(); }catch(e){ doc = null; }
+        if(doc && doc.updatedAt >= requestedAt - 5000) break;
+      }
+    }
+    if(!doc) doc = await fetchGarminDoc();
+    const today = todayISO();
+    const res = applyGarminRuns(doc.runs, today);
+    if(res.daysChanged || res.weeksChanged){
+      renderWeekly(); renderHero(); renderShoes(); renderMonthly(); renderCalendar(); renderPlanning();
+      await saveAll();
+    }
+    if(!res.runsUsed){
+      setGarminMsg(`Connected ✓ ${doc.runs.length} Garmin run${doc.runs.length===1?'':'s'} found, none on/after 1 Jan 2027 yet, so nothing was changed.`);
+    }else{
+      setGarminMsg(`Synced ✓ ${res.runsUsed} run${res.runsUsed===1?'':'s'} read, ${res.daysChanged} day${res.daysChanged===1?'':'s'} updated.`);
+    }
+  }catch(e){
+    console.error('garmin sync failed', e);
+    setGarminMsg(e.message === 'permission'
+      ? "Couldn't read the Garmin data (no permission). Nothing was changed."
+      : "Couldn't reach the Garmin data. Check your connection and try again. Nothing was changed.");
+  }
+  btn.disabled = false;
+  garminBusy = false;
+}
+document.getElementById('garminSyncBtn').addEventListener('click', syncGarmin);
+document.getElementById('garminSetupToggle').addEventListener('click', ()=>{
+  const el = document.getElementById('garminSetup');
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+});
+document.getElementById('garminTokenSave').addEventListener('click', ()=>{
+  const v = document.getElementById('garminTokenInput').value.trim();
+  if(!v.startsWith('github_pat_') && !v.startsWith('ghp_')){ setGarminMsg("That doesn't look like a GitHub token."); return; }
+  try{ localStorage.setItem(GH_TOKEN_KEY, v); }catch(e){}
+  document.getElementById('garminTokenInput').value = '';
+  setGarminMsg('Token saved on this device.');
+});
+document.getElementById('garminTokenRemove').addEventListener('click', ()=>{
+  try{ localStorage.removeItem(GH_TOKEN_KEY); }catch(e){}
+  setGarminMsg('Token removed.');
 });
 
 // ---------- backup: export / import ----------
