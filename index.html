@@ -1993,6 +1993,19 @@ function fastestRaceByType(type){
   });
   return best; // {time, dist, ...} or null
 }
+// Turns a race date like "May-25", "Sept-25", "May 2025" or "2025-05" into a sortable number (null if unreadable).
+function raceDateKey(d){
+  const t = String(d||'').trim().toLowerCase();
+  if(!t) return null;
+  const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  let m = null, y = null, mt;
+  if((mt = t.match(/^(\d{4})-(\d{1,2})/))){ y = +mt[1]; m = +mt[2]-1; }
+  else if((mt = t.match(/^(\d{1,2})[\/\-.](\d{4}|\d{2})$/))){ m = +mt[1]-1; y = +mt[2]; }
+  else if((mt = t.match(/^(?:\d{1,2}\s*)?([a-z]{3,})[a-z.]*[\s\-\/,']*(\d{4}|\d{2})$/))){ m = months.indexOf(mt[1].slice(0,3)); y = +mt[2]; }
+  if(m===null || m<0 || m>11 || y===null || isNaN(y)) return null;
+  if(y < 100) y += 2000;
+  return y*12 + m;
+}
 function renderRaces(){
   const types = ['All', ...new Set(races.map(r=>r.type).filter(Boolean))].sort((a,b)=> a==='All'?-1:b==='All'?1:a.localeCompare(b));
   const select = document.getElementById('raceTypeSelect');
@@ -2006,7 +2019,10 @@ function renderRaces(){
 
   const body = document.getElementById('raceBody');
   body.innerHTML = '';
-  const filtered = selectedRaceType==='All' ? races : races.filter(r=>r.type===selectedRaceType);
+  const filtered = (selectedRaceType==='All' ? races : races.filter(r=>r.type===selectedRaceType))
+    .map((r,i)=>({r,i,k:raceDateKey(r.date)}))
+    .sort((x,y)=> (x.k===null)-(y.k===null) || (x.k-y.k) || (x.i-y.i)) // oldest first; undated at the bottom; ties keep entry order
+    .map(x=>x.r);
   filtered.forEach(r=>{
     const sec = timeToSec(r.time);
     const pace = (sec!=null && Number(r.dist)>0) ? secToPace(sec/Number(r.dist)) : '—';
