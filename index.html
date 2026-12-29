@@ -346,7 +346,7 @@
     <div class="table-scroll">
       <table class="m-table" id="monthTable">
         <thead><tr>
-          <th>Month</th><th>Miles</th><th>Runs</th><th>Off</th><th>Days</th><th>MPR</th><th>MPD</th><th>Elev</th>
+          <th>Month</th><th>Miles</th><th>Runs</th><th>Off</th><th>Days</th><th>MPR</th><th>MPD</th><th>Elev</th><th>Pace</th>
         </tr></thead>
         <tbody id="monthBody"></tbody>
       </table>
@@ -407,6 +407,8 @@ const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 let weekly = [], monthly = [], shoes = [], races = [], yearMeta = [], manualPBs = {};
 // Planning tab data: {'YYYY-MM-DD': miles}. Stored separately from the weekly log, so a plan never counts as a real run.
 let plan = {};
+// Every Garmin run since 1 Jan 2027, kept in the app so monthly figures can be totalled exactly: [{id,date,dist(m),dur(s),elev(m)}]
+let garminRuns = [];
 let selectedRaceType = 'All';
 let selectedMonthlyYear = new Date().getFullYear();
 let openSplitKeys = new Set();
@@ -740,6 +742,9 @@ async function loadAll(){
     if(!rt.ok){ showLoadError(); renderAll(); return; }
     if(rt.exists){ try{ runTypes = JSON.parse(rt.value); }catch(e){ showLoadError(); renderAll(); return; } }
     const pl = await storage.get('plan-data-v1');
+    const gr = await storage.get('garmin-runs-v1');
+    if(!gr.ok){ showLoadError(); renderAll(); return; }
+    if(gr.exists){ try{ garminRuns = JSON.parse(gr.value) || []; }catch(e){ showLoadError(); renderAll(); return; } }
     if(!pl.ok){ showLoadError(); renderAll(); return; }
     if(pl.exists){ try{ plan = JSON.parse(pl.value) || {}; }catch(e){ showLoadError(); renderAll(); return; } }
     loadOk = true;
@@ -795,6 +800,7 @@ async function saveAll(){
     await storage.set('manual-pbs-v1', JSON.stringify(manualPBs));
     await storage.set('run-types-v1', JSON.stringify(runTypes));
     await storage.set('plan-data-v1', JSON.stringify(plan));
+    await storage.set('garmin-runs-v1', JSON.stringify(garminRuns));
   }catch(e){ console.error('save failed', e); }
 }
 
@@ -928,7 +934,8 @@ function renderDashboard(){
     });
     if(inMonth>0){ pMiles += inMonth; pSecs += secs*inMonth/wt; }
   });
-  const mAvgPace = pMiles>0 ? secToPace(pSecs/pMiles) : '—';
+  const gmNow = garminMonthStats(monthKey);
+  const mAvgPace = (gmNow && gmNow.miles>0) ? secToPace(gmNow.secs/gmNow.miles) : (pMiles>0 ? secToPace(pSecs/pMiles) : '—');
 
   // miles so far this month vs the same stretch of last month (day 1 to today's date)
   const [ty, tm, td] = today.split('-').map(Number);
@@ -1699,6 +1706,14 @@ function renderYearChips(){
   });
 }
 
+// Exact monthly totals straight from the stored Garmin runs (no splitting of weeks). Null if the month has none.
+function garminMonthStats(key){
+  const t = todayISO();
+  const rs = garminRuns.filter(r => r.date.slice(0,7)===key && r.date>=GARMIN_START && r.date<=t);
+  if(!rs.length) return null;
+  const dist = rs.reduce((a,r)=>a+r.dist,0), secs = rs.reduce((a,r)=>a+r.dur,0);
+  return {count:rs.length, miles:dist/1609.344, secs, elevFt:Math.round(rs.reduce((a,r)=>a+r.elev,0)*3.28084)};
+}
 function renderMonthly(){
   renderYearChips();
   const year = selectedMonthlyYear;
@@ -1715,14 +1730,15 @@ function renderMonthly(){
 
   const body = document.getElementById('monthBody');
   body.innerHTML = '';
-  let totals = {miles:0, runs:0, off:0, days:0, elev:0};
+  let totals = {miles:0, runs:0, off:0, days:0, elev:0, gSecs:0, gMiles:0};
 
   MONTH_NAMES.forEach((label, i)=>{
     const key = keyFor(year, i);
     const a = agg[key] || {miles:0, runs:0, off:0};
     const hasWeekly = (a.runs + a.off) > 0;
     const existing = monthly.find(x=>x.key===key);
-    const elev = existing ? existing.elev : 0;
+    const gm = garminMonthStats(key);
+    const elev = gm ? gm.elevFt : (existing ? existing.elev : 0);
 
     let miles, runs, off, runsKnown, offKnown, milesCell, runsCell, offCell;
     if(hasWeekly){
@@ -1747,6 +1763,7 @@ function renderMonthly(){
     const mpd = days ? (miles/days) : 0;
     totals.miles += miles; totals.runs += runsKnown ? runs : 0; totals.off += offKnown ? off : 0;
     totals.days += days; totals.elev += Number(elev)||0;
+    if(gm){ totals.gSecs += gm.secs; totals.gMiles += gm.miles; }
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -1755,7 +1772,8 @@ function renderMonthly(){
       <td class="mono">${days}</td>
       <td class="mono">${mpr===null?'–':fmtNum(mpr,1)}</td>
       <td class="mono">${fmtNum(mpd,1)}</td>
-      <td><input type="number" step="1" value="${blankZero(elev)}" data-field="elev"></td>
+      ${gm ? `<td class="mono">${fmtNum(elev,0)}</td>` : `<td><input type="number" step="1" value="${blankZero(elev)}" data-field="elev"></td>`}
+      <td class="mono">${gm && gm.miles>0 ? secToPace(gm.secs/gm.miles) : '–'}</td>
     `;
     if(!hasWeekly){
       tr.querySelectorAll('[data-field="manualMiles"],[data-field="manualRuns"],[data-field="manualOff"]').forEach(inp=>{
@@ -1766,7 +1784,8 @@ function renderMonthly(){
         });
       });
     }
-    tr.querySelector('[data-field="elev"]').addEventListener('change', e=>{
+    const elevInput = tr.querySelector('[data-field="elev"]');
+    if(elevInput) elevInput.addEventListener('change', e=>{
       const m = ensureMonthEntry(key);
       m.elev = e.target.value;
       renderMonthly(); saveAll();
@@ -1780,7 +1799,7 @@ function renderMonthly(){
   const mpdTot = totals.days ? (milesWithAdj/totals.days) : 0;
   const totRow = document.createElement('tr');
   totRow.className = 'totals';
-  totRow.innerHTML = `<td>Totals</td><td>${fmtNum(milesWithAdj)}</td><td>${totals.runs}</td><td>${totals.off}</td><td>${totals.days}</td><td>${mprTot===null?'–':fmtNum(mprTot,1)}</td><td>${fmtNum(mpdTot,1)}</td><td>${fmtNum(totals.elev,0)}</td>`;
+  totRow.innerHTML = `<td>Totals</td><td>${fmtNum(milesWithAdj)}</td><td>${totals.runs}</td><td>${totals.off}</td><td>${totals.days}</td><td>${mprTot===null?'–':fmtNum(mprTot,1)}</td><td>${fmtNum(mpdTot,1)}</td><td>${fmtNum(totals.elev,0)}</td><td>${totals.gMiles>0 ? secToPace(totals.gSecs/totals.gMiles) : '–'}</td>`;
   body.appendChild(totRow);
 
   const runRate = totals.days ? (totals.runs/totals.days*100) : 0;
@@ -2359,8 +2378,15 @@ async function syncGarmin(){
     }
     if(!doc) doc = await fetchGarminDoc();
     const today = todayISO();
-    const res = applyGarminRuns(doc.runs, today);
-    if(res.daysChanged || res.weeksChanged){
+    let runsChanged = false;
+    doc.runs.forEach(r=>{
+      if(r.date < GARMIN_START) return;
+      const i = garminRuns.findIndex(x=>x.id===r.id);
+      if(i < 0){ garminRuns.push(r); runsChanged = true; }
+      else if(JSON.stringify(garminRuns[i]) !== JSON.stringify(r)){ garminRuns[i] = r; runsChanged = true; }
+    });
+    const res = applyGarminRuns(garminRuns, today);
+    if(res.daysChanged || res.weeksChanged || runsChanged){
       renderWeekly(); renderHero(); renderShoes(); renderMonthly(); renderCalendar(); renderPlanning();
       await saveAll();
     }
@@ -2400,7 +2426,7 @@ function exportData(){
   const payload = {
     exportedAt: new Date().toISOString(),
     app: "Ciaran's Running Log",
-    weekly, monthly, shoes, races, yearMeta, manualPBs, runTypes, plan
+    weekly, monthly, shoes, races, yearMeta, manualPBs, runTypes, plan, garminRuns
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2433,6 +2459,7 @@ function importDataFromFile(file){
       manualPBs = data.manualPBs || {};
       if(data.runTypes && data.runTypes.length) runTypes = data.runTypes;
       if(data.plan && typeof data.plan === 'object') plan = data.plan;
+      if(Array.isArray(data.garminRuns)) garminRuns = data.garminRuns;
       await saveAll();
       renderAll();
       alert('Import complete — your data has been restored.');
