@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ciaran's Running Log</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Running Log">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#F6F7F9">
+<meta name="theme-color" content="#1A1630">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./icon-180.png">
@@ -19,16 +19,18 @@
 <script src="https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore-compat.js"></script>
 <style>
   :root{
-    --bg:#F6F7F9;
-    --surface:#FFFFFF;
-    --surface-alt:#EEF0F3;
-    --line:#E1E4E9;
-    --text:#1B1E24;
-    --muted:#6B7280;
-    --hivis:#5C8A00;
-    --sky:#2F7DE1;
-    --danger:#DC3545;
-    --amber:#B4690E;
+    /* Headlamp theme: deep night-violet with a warm amber glow */
+    --bg:#1A1630;
+    --surface:#25204A;
+    --surface-alt:#2F2A5C;
+    --line:#3A3468;
+    --text:#EDE9FA;
+    --muted:#9C94C0;
+    --hivis:#FFD27A;
+    --sky:#7FB2FF;
+    --danger:#FF6B7A;
+    --amber:#FFB45A;
+    color-scheme:dark;
   }
   *{box-sizing:border-box;}
   body{margin:0;background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;-webkit-font-smoothing:antialiased;}
@@ -42,8 +44,11 @@
   .brand .sub{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:0.12em;}
 
   .hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}
-  .stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 8px;text-align:center;}
-  .stat .num{font-family:'Bebas Neue',sans-serif;font-size:26px;color:var(--hivis);line-height:1;}
+  .stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 8px;text-align:center;}
+  .stat .num{font-family:'Bebas Neue',sans-serif;font-size:26px;color:var(--hivis);line-height:1;text-shadow:0 0 18px rgba(255,210,122,.28);}
+  /* the year's miles sit in a warm headlamp glow */
+  #dashYearStats > .stat:first-child{background:radial-gradient(120% 140% at 50% 0%,rgba(255,200,87,.30),rgba(255,200,87,0) 70%),var(--surface);border-color:transparent;padding:22px 8px 18px;}
+  #dashYearStats > .stat:first-child .num{font-size:64px;text-shadow:0 0 30px rgba(255,200,87,.5);}
   .stat .lbl{font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:var(--muted);margin-top:4px;}
   .stat .sub2{font-size:9px;color:var(--muted);font-family:'IBM Plex Mono';margin-top:2px;}
   @media(max-width:480px){.stat .num{font-size:20px;} .brand h1{font-size:19px;}}
@@ -160,7 +165,7 @@
   .plan-controls input{width:56px;background:var(--surface-alt);border:1px solid var(--line);border-radius:6px;color:var(--text);font-family:'IBM Plex Mono';font-size:13px;padding:5px 6px;text-align:center;}
   #planTable td input{width:100%;background:transparent;border:none;color:var(--hivis);text-align:center;font-family:'IBM Plex Mono';font-size:12px;padding:4px 0;}
   #planTable td input:focus{outline:1px solid var(--hivis);border-radius:4px;}
-  #planTable tr.current-week{background:rgba(92,138,0,0.08);}
+  #planTable tr.current-week{background:rgba(255,210,122,0.10);}
   #planTable tr.current-week td:first-child{color:var(--hivis);font-weight:600;}
 
   /* ---- Calendar ---- */
@@ -962,11 +967,11 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
   for(let t=0; t<=ticks; t++){
     const v = minVal + (maxVal - minVal) / ticks * t;
     const y = yPos(v);
-    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#E1E4E9" stroke-width="1"/>`;
-    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${fmtVal(v)}</text>`;
+    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#3A3468" stroke-width="1"/>`;
+    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${fmtVal(v)}</text>`;
   }
   const xLabels = last16.map((wk,i)=>
-    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${fmtShort(wk.start)}</text>`
+    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${fmtShort(wk.start)}</text>`
   ).join('');
 
   const linePts = valid.map(p=> `${xPos(p.i)},${yPos(p.v)}`).join(' ');
@@ -977,8 +982,8 @@ function renderMetricChart(containerId, last16, getVal, fmtVal, color, opts={}){
     const mi = last16.findIndex(wk => wk.id === opts.markerWeekId);
     if(mi >= 0){
       const mx = xPos(mi);
-      markerLine = `<line x1="${mx}" y1="${padT}" x2="${mx}" y2="${padT+plotH}" stroke="#DC3545" stroke-width="1.5" stroke-dasharray="4,3"/>
-        <text x="${mx}" y="${padT-4}" text-anchor="end" font-size="8" fill="#DC3545" font-family="IBM Plex Mono">Coaching started</text>`;
+      markerLine = `<line x1="${mx}" y1="${padT}" x2="${mx}" y2="${padT+plotH}" stroke="#FF6B7A" stroke-width="1.5" stroke-dasharray="4,3"/>
+        <text x="${mx}" y="${padT-4}" text-anchor="end" font-size="8" fill="#FF6B7A" font-family="IBM Plex Mono">Coaching started</text>`;
     }
   }
 
@@ -1004,15 +1009,15 @@ function renderCoachingCharts(){
     const t = hmToSec(wk.totalTime);
     const total = weekTotal(wk);
     return (t!=null && total>0) ? t/total : null;
-  }, (v)=> secToPace(Math.round(v)), '#2F7DE1', {markerWeekId});
+  }, (v)=> secToPace(Math.round(v)), '#7FB2FF', {markerWeekId});
 
   renderMetricChart('trendTimeChart', last16, (wk)=>{
     const t = hmToSec(wk.totalTime);
     return t!=null ? t/3600 : null;
-  }, (v)=> secToHM(Math.round(v*3600)), '#B4690E', {markerWeekId});
+  }, (v)=> secToHM(Math.round(v*3600)), '#FFB45A', {markerWeekId});
 
   renderMetricChart('trendElevChart', last16, (wk)=> Number(wk.elev)||0,
-    (v)=> fmtNum(v,0), '#5C8A00', {baseline:'zero', markerWeekId});
+    (v)=> fmtNum(v,0), '#FFD27A', {baseline:'zero', markerWeekId});
 }
 
 // -- Week Detail: shows whichever week was tapped on the trend chart, defaulting to the current week --
@@ -1083,11 +1088,11 @@ function renderTrendChart(){
   for(let t=0; t<=ticks; t++){
     const v = maxVal/ticks*t;
     const y = yPos(v);
-    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#E1E4E9" stroke-width="1"/>`;
-    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${Math.round(v)}</text>`;
+    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#3A3468" stroke-width="1"/>`;
+    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${Math.round(v)}</text>`;
   }
   const xLabels = last16.map((wk,i)=>
-    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${fmtShort(wk.start)}</text>`
+    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${fmtShort(wk.start)}</text>`
   ).join('');
 
   const pts = vals.map((v,i)=> `${xPos(i)},${yPos(v)}`).join(' ');
@@ -1098,15 +1103,15 @@ function renderTrendChart(){
 
   const dots = last16.map((wk,i)=>{
     const isActive = wk.id === activeId;
-    return `<circle cx="${xPos(i)}" cy="${yPos(vals[i])}" r="${isActive?5:3}" fill="${isActive?'#2F7DE1':'#5C8A00'}" stroke="${isActive?'#FFFFFF':'none'}" stroke-width="${isActive?1.5:0}"/>
+    return `<circle cx="${xPos(i)}" cy="${yPos(vals[i])}" r="${isActive?5:3}" fill="${isActive?'#7FB2FF':'#FFD27A'}" stroke="${isActive?'#1A1630':'none'}" stroke-width="${isActive?1.5:0}"/>
             <circle cx="${xPos(i)}" cy="${yPos(vals[i])}" r="12" fill="transparent" data-weekid="${wk.id}" style="cursor:pointer;"/>`;
   }).join('');
 
   container.innerHTML = `
     <svg viewBox="0 0 ${w} ${h}" class="chart-svg">
       ${gridLines}
-      <polygon points="${areaPts}" fill="#5C8A00" opacity="0.12"/>
-      <polyline points="${pts}" fill="none" stroke="#5C8A00" stroke-width="2.5"/>
+      <polygon points="${areaPts}" fill="#FFD27A" opacity="0.14"/>
+      <polyline points="${pts}" fill="none" stroke="#FFD27A" stroke-width="2.5"/>
       ${dots}
       ${xLabels}
     </svg>
@@ -1803,7 +1808,7 @@ function renderMonthPivot(agg){
   }).join('')}<td></td>`;
   body.appendChild(avgRow);
 }
-const YEAR_PALETTE = ['#6B7280','#2F7DE1','#8B5FBF','#B4690E','#DC3545','#0E9C88','#5C8A00','#C9499E','#3EA35E'];
+const YEAR_PALETTE = ['#9C94C0','#7FB2FF','#B48CF0','#FFB45A','#FF6B7A','#3FD0BC','#FFD27A','#F07CC8','#6FD08C'];
 function renderYoYChart(agg){
   const years = getAllYears().slice(-4);
   const w = 640, h = 280, padL = 32, padR = 10, padT = 12, padB = 22;
@@ -1818,11 +1823,11 @@ function renderYoYChart(agg){
   for(let t=0; t<=ticks; t++){
     const v = maxVal/ticks*t;
     const y = yPos(v);
-    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#E1E4E9" stroke-width="1"/>`;
-    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${Math.round(v)}</text>`;
+    gridLines += `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="#3A3468" stroke-width="1"/>`;
+    gridLines += `<text x="${padL-5}" y="${y+3}" text-anchor="end" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${Math.round(v)}</text>`;
   }
   const xLabels = MONTH_NAMES.map((m,i)=>
-    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#6B7280" font-family="IBM Plex Mono">${m}</text>`
+    `<text x="${xPos(i)}" y="${h-6}" text-anchor="middle" font-size="9" fill="#9C94C0" font-family="IBM Plex Mono">${m}</text>`
   ).join('');
 
   let lines = '';
