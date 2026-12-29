@@ -298,7 +298,7 @@
         <tbody id="planBody"></tbody>
       </table>
     </div>
-    <div class="mo-note">Totals here show everything planned, including days that haven't happened yet — they'll roll into your real totals once each date arrives.</div>
+    <div class="mo-note">This tab is just a plan — nothing typed here counts towards your real totals. Log what you actually ran on the Weekly tab.</div>
   </div>
 
   <div class="panel" id="panel-calendar">
@@ -385,6 +385,8 @@
 <script>
 const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 let weekly = [], monthly = [], shoes = [], races = [], yearMeta = [], manualPBs = {};
+// Planning tab data: {'YYYY-MM-DD': miles}. Stored separately from the weekly log, so a plan never counts as a real run.
+let plan = {};
 let selectedRaceType = 'All';
 let selectedMonthlyYear = new Date().getFullYear();
 let openSplitKeys = new Set();
@@ -717,6 +719,9 @@ async function loadAll(){
     const rt = await storage.get('run-types-v1');
     if(!rt.ok){ showLoadError(); renderAll(); return; }
     if(rt.exists){ try{ runTypes = JSON.parse(rt.value); }catch(e){ showLoadError(); renderAll(); return; } }
+    const pl = await storage.get('plan-data-v1');
+    if(!pl.ok){ showLoadError(); renderAll(); return; }
+    if(pl.exists){ try{ plan = JSON.parse(pl.value) || {}; }catch(e){ showLoadError(); renderAll(); return; } }
     loadOk = true;
     hideLoadError();
     const toSave = {
@@ -732,6 +737,18 @@ async function loadAll(){
       for(const k of DATA_KEYS) await storage.set(k, JSON.stringify(toSave[k]()));
     }
     if(!rt.exists) await storage.set('run-types-v1', JSON.stringify(runTypes));
+    if(!pl.exists){
+      // one-time: copy plans already typed for today/future days into the new plan store.
+      // The weekly log itself is left exactly as it was.
+      const t0 = todayISO();
+      plan = {};
+      weekly.forEach(w=>w.days.forEach((d,i)=>{
+        const iso = isoAddDays(w.start, i);
+        const m = Number(d.miles)||0;
+        if(iso >= t0 && m > 0) plan[iso] = m;
+      }));
+      await storage.set('plan-data-v1', JSON.stringify(plan));
+    }
   }catch(e){
     console.error('loadAll unexpected error', e);
     loadOk = false;
@@ -757,6 +774,7 @@ async function saveAll(){
     await storage.set('year-meta-v1', JSON.stringify(yearMeta));
     await storage.set('manual-pbs-v1', JSON.stringify(manualPBs));
     await storage.set('run-types-v1', JSON.stringify(runTypes));
+    await storage.set('plan-data-v1', JSON.stringify(plan));
   }catch(e){ console.error('save failed', e); }
 }
 
@@ -1348,40 +1366,39 @@ function ensureWeek(startISO){
   }
   return w;
 }
+function planWeekTotal(start){
+  let t = 0;
+  for(let i=0;i<7;i++) t += Number(plan[isoAddDays(start,i)])||0;
+  return t;
+}
 function renderPlanning(){
   const input = document.getElementById('planWeeksInput');
   if(input) planWeeksAhead = Math.max(1, Math.min(60, Number(input.value)||8));
 
   const today = todayISO();
   const curWeekStart = mondayOnOrBefore(today);
-  const rows = [];
-  for(let i=0; i<planWeeksAhead; i++){
-    const start = isoAddDays(curWeekStart, i*7);
-    rows.push(ensureWeek(start));
-  }
-
   const body = document.getElementById('planBody');
   body.innerHTML = '';
-  rows.forEach(w=>{
-    const isCurrent = w.start === curWeekStart;
+  for(let n=0; n<planWeeksAhead; n++){
+    const start = isoAddDays(curWeekStart, n*7);
     const tr = document.createElement('tr');
-    if(isCurrent) tr.className = 'current-week';
+    if(start === curWeekStart) tr.className = 'current-week';
     tr.innerHTML = `
-      <td>${fmtShort(w.start)}</td>
-      ${DAYS.map((d,i)=>`<td><input type="number" step="0.1" value="${blankZero(w.days[i].miles)}" data-planweek="${w.id}" data-planday="${i}"></td>`).join('')}
-      <td class="mono">${fmtNum(rawWeekTotal(w))}</td>
+      <td>${fmtShort(start)}</td>
+      ${DAYS.map((d,i)=>`<td><input type="number" step="0.1" value="${blankZero(plan[isoAddDays(start,i)])}" data-plandate="${isoAddDays(start,i)}"></td>`).join('')}
+      <td class="mono">${fmtNum(planWeekTotal(start))}</td>
     `;
-    tr.querySelectorAll('input[data-planday]').forEach(inp=>{
+    tr.querySelectorAll('input[data-plandate]').forEach(inp=>{
       inp.addEventListener('input', e=>{
-        const wk = weekly.find(x=>x.id===e.target.dataset.planweek);
-        const i = Number(e.target.dataset.planday);
-        wk.days[i].miles = e.target.value;
-        tr.querySelector('td:last-child').textContent = fmtNum(rawWeekTotal(wk));
-        renderWeekly(); renderHero(); renderShoes(); renderMonthly(); saveAll();
+        const iso = e.target.dataset.plandate;
+        const v = Number(e.target.value);
+        if(e.target.value === '' || !v) delete plan[iso]; else plan[iso] = v;
+        tr.querySelector('td:last-child').textContent = fmtNum(planWeekTotal(start));
       });
+      inp.addEventListener('change', ()=>{ saveAll(); });
     });
     body.appendChild(tr);
-  });
+  }
 }
 
 // ---------- calendar ----------
@@ -2179,7 +2196,7 @@ function exportData(){
   const payload = {
     exportedAt: new Date().toISOString(),
     app: "Ciaran's Running Log",
-    weekly, monthly, shoes, races, yearMeta, manualPBs, runTypes
+    weekly, monthly, shoes, races, yearMeta, manualPBs, runTypes, plan
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2211,6 +2228,7 @@ function importDataFromFile(file){
       yearMeta = data.yearMeta || [];
       manualPBs = data.manualPBs || {};
       if(data.runTypes && data.runTypes.length) runTypes = data.runTypes;
+      if(data.plan && typeof data.plan === 'object') plan = data.plan;
       await saveAll();
       renderAll();
       alert('Import complete — your data has been restored.');
