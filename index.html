@@ -824,9 +824,8 @@ function hmToSec(t){
 }
 function secToHM(sec){
   if(sec==null) return '—';
-  const h = Math.floor(sec/3600);
-  const m = Math.round((sec%3600)/60);
-  return h + ':' + String(m).padStart(2,'0');
+  const mins = Math.round(sec/60);
+  return Math.floor(mins/60) + ':' + String(mins%60).padStart(2,'0');
 }
 function fmtNum(n, d=1){
   n = Number(n)||0;
@@ -886,23 +885,36 @@ function renderDashboard(){
   const year = today.slice(0,4);
 
   // -- This Year --
-  const yearWeeks = weekly.filter(w => w.start.slice(0,4) === year);
   const yearMetaEntry = yearMeta.find(y => Number(y.year) === Number(year));
   const untracked = yearMetaEntry ? (Number(yearMetaEntry.untracked)||0) : 0;
-  const yMiles = yearWeeks.reduce((a,w)=>a+weekTotal(w),0) + untracked;
-  const yElev = yearWeeks.reduce((a,w)=>a+(Number(w.elev)||0),0);
-  let yRuns=0, yOff=0;
-  yearWeeks.forEach(w=>w.days.forEach((d,i)=>{
+  // miles and run rate count each day by its own date, so a week that spans New Year is split correctly
+  let dayMiles = 0, yRuns = 0, yOff = 0;
+  weekly.forEach(w=>w.days.forEach((d,i)=>{
     const dateISO = isoAddDays(w.start, i);
-    if(dateISO > today) return; // forward-planned entries don't count until that day arrives
+    if(dateISO.slice(0,4) !== year || dateISO > today) return; // forward-planned entries don't count until that day arrives
     const miles = Number(d.miles)||0;
+    dayMiles += miles;
     if(miles>0){ yRuns++; } else { yOff++; }
   }));
+  const yMiles = dayMiles + untracked;
   const yRunRate = (yRuns+yOff) ? (yRuns/(yRuns+yOff)*100) : 0;
-  const yTimeSecs = yearWeeks.map(w=>hmToSec(w.totalTime)).filter(s=>s!=null);
-  const yTotalTimeSec = yTimeSecs.reduce((a,b)=>a+b,0);
-  const yTotalTime = yTimeSecs.length ? secToHM(yTotalTimeSec) : '—';
-  const yAvgPace = (yTimeSecs.length && yMiles>0) ? secToPace(yTotalTimeSec/yMiles) : '—';
+  // time, elevation and pace: exact from Garmin runs where we have them (2027 on), otherwise from the weekly entries
+  const gYear = garminRuns.filter(r => r.date.slice(0,4)===year && r.date>=GARMIN_START && r.date<=today);
+  let yElev, yTotalTime, yAvgPace;
+  if(gYear.length){
+    const gSecs = gYear.reduce((a,r)=>a+r.dur,0);
+    const gMiles = gYear.reduce((a,r)=>a+r.dist,0)/1609.344;
+    yElev = Math.round(gYear.reduce((a,r)=>a+r.elev,0)*3.28084);
+    yTotalTime = secToHM(gSecs);
+    yAvgPace = gMiles>0 ? secToPace(gSecs/gMiles) : '—';
+  }else{
+    const yearWeeks = weekly.filter(w => w.start.slice(0,4) === year);
+    yElev = yearWeeks.reduce((a,w)=>a+(Number(w.elev)||0),0);
+    const yTimeSecs = yearWeeks.map(w=>hmToSec(w.totalTime)).filter(s=>s!=null);
+    const yTotalTimeSec = yTimeSecs.reduce((a,b)=>a+b,0);
+    yTotalTime = yTimeSecs.length ? secToHM(yTotalTimeSec) : '—';
+    yAvgPace = (yTimeSecs.length && yMiles>0) ? secToPace(yTotalTimeSec/yMiles) : '—';
+  }
   document.getElementById('dashYearStats').innerHTML = `
     <div class="stat" style="margin-bottom:8px;"><div class="num">${fmtNum(yMiles)}</div><div class="lbl">${year} Miles</div></div>
     <div class="hero-stats" style="grid-template-columns:repeat(2,1fr);margin-bottom:8px;">
